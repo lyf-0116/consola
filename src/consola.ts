@@ -9,9 +9,6 @@ import type {
 } from "./types";
 import type { PromptOptions } from "./prompt";
 
-let paused = false;
-const queue: any[] = [];
-
 /**
  * Consola class for logging management with support for pause/resume, mocking and customisable reporting.
  * Provides flexible logging capabilities including level-based logging, custom reporters and integration options.
@@ -30,6 +27,9 @@ export class Consola {
   };
 
   _mockFn?: ConsolaOptions["mockFn"];
+
+  _paused = false;
+  _queue: LogObject[] = [];
 
   /**
    * Creates an instance of Consola with specified options or defaults.
@@ -296,22 +296,22 @@ export class Consola {
   }
 
   /**
-   * Pauses logging, queues incoming logs until resumed.
+   * Pauses logging for this instance, queues incoming logs until resumed.
    */
   pauseLogs() {
-    paused = true;
+    this._paused = true;
   }
 
   /**
-   * Resumes logging, processing any queued logs.
+   * Resumes logging for this instance, processing its queued logs.
    */
   resumeLogs() {
-    paused = false;
+    this._paused = false;
 
     // Process queue
-    const _queue = queue.splice(0);
-    for (const item of _queue) {
-      item[0]._logFn(item[1], item[2]);
+    const _queue = this._queue.splice(0);
+    for (const logObj of _queue) {
+      this._resolveLogObj(logObj);
     }
   }
 
@@ -342,25 +342,34 @@ export class Consola {
 
   _wrapLogFn(defaults: InputLogObject, isRaw?: boolean) {
     return (...args: any[]) => {
-      if (paused) {
-        queue.push([this, defaults, args, isRaw]);
-        return;
-      }
       return this._logFn(defaults, args, isRaw);
     };
   }
 
   _logFn(defaults: InputLogObject, args: any[], isRaw?: boolean) {
-    if (((defaults.level as number) || 0) > this.level) {
+    const logObj = this._createLogObj(defaults, args, isRaw);
+    if (!logObj) {
       return false;
     }
 
+    if (this._paused) {
+      this._queue.push(logObj);
+      return;
+    }
+
+    return this._resolveLogObj(logObj);
+  }
+
+  _createLogObj(
+    defaults: InputLogObject,
+    args: any[],
+    isRaw?: boolean,
+  ): LogObject | false {
     // Construct a new log object
     const logObj: Partial<LogObject> = {
       date: new Date(),
       args: [],
       ...defaults,
-      level: _normalizeLogLevel(defaults.level, this.options.types),
     };
 
     // Consume arguments
@@ -368,6 +377,16 @@ export class Consola {
       Object.assign(logObj, args[0]);
     } else {
       logObj.args = [...args];
+    }
+
+    // Resolve the final level once, after all defaults and log object
+    // properties have been merged, and use it for admission and reporting.
+    logObj.level = _normalizeLogLevel(
+      logObj.level ?? defaults.level,
+      this.options.types,
+    );
+    if ((logObj.level as number) > this.level) {
+      return false;
     }
 
     // Aliases
@@ -390,6 +409,10 @@ export class Consola {
     ) as LogType;
     logObj.tag = typeof logObj.tag === "string" ? logObj.tag : "";
 
+    return logObj as LogObject;
+  }
+
+  _resolveLogObj(logObj: LogObject) {
     // Resolve log
     /**
      * @param newLog false if the throttle expired and

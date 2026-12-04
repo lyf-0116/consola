@@ -6,6 +6,7 @@ import type {
   ConsolaOptions,
 } from "../types";
 import { parseStack } from "../utils/error";
+import { getLogLevelChannel } from "../utils/log";
 import { writeStream } from "../utils/stream";
 
 const bracket = (x: string) => (x ? `[${x}]` : "");
@@ -81,11 +82,12 @@ export class BasicReporter implements ConsolaReporter {
       ...ctx.options.formatOptions,
     });
 
+    const channel = getLogLevelChannel(logObj.level);
     return writeStream(
       line + "\n",
-      logObj.level < 2
-        ? ctx.options.stderr || process.stderr
-        : ctx.options.stdout || process.stdout,
+      channel === "log"
+        ? ctx.options.stdout || process.stdout
+        : ctx.options.stderr || process.stderr,
     );
   }
 }

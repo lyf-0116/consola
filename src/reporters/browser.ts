@@ -1,4 +1,5 @@
 import { LogObject } from "../types";
+import { getLogLevelChannel } from "../utils/log";
 
 export class BrowserReporter {
   options: any;
@@ -21,13 +22,10 @@ export class BrowserReporter {
   }
 
   _getLogFn(level: number) {
-    if (level < 1) {
-      return (console as any).__error || console.error;
-    }
-    if (level === 1) {
-      return (console as any).__warn || console.warn;
-    }
-    return (console as any).__log || console.log;
+    const channel = getLogLevelChannel(level);
+    // Use the backed-up console method when available to avoid recursively
+    // logging through a console that has been wrapped by Consola.
+    return (console as any)[`__${channel}`] || (console as any)[channel];
   }
 
   log(logObj: LogObject) {
