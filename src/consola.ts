@@ -1,6 +1,7 @@
 import { defu } from "defu";
 import { LogTypes, LogType, LogLevel } from "./constants";
 import { isLogObj } from "./utils/log";
+import { restoreWriteMethod, wrapWriteMethod } from "./utils/stream";
 import type {
   ConsolaReporter,
   InputLogObject,
@@ -8,9 +9,6 @@ import type {
   ConsolaOptions,
 } from "./types";
 import type { PromptOptions } from "./prompt";
-
-let paused = false;
-const queue: any[] = [];
 
 /**
  * Consola class for logging management with support for pause/resume, mocking and customisable reporting.
@@ -30,6 +28,9 @@ export class Consola {
   };
 
   _mockFn?: ConsolaOptions["mockFn"];
+
+  _paused = false;
+  _queue: LogObject[] = [];
 
   /**
    * Creates an instance of Consola with specified options or defaults.
@@ -228,14 +229,9 @@ export class Consola {
    */
   wrapConsole() {
     for (const type in this.options.types) {
-      // Backup original value
-      if (!(console as any)["__" + type]) {
-        (console as any)["__" + type] = (console as any)[type];
-      }
-      // Override
-      (console as any)[type] = (this as unknown as ConsolaInstance)[
-        type as LogType
-      ].raw;
+      wrapWriteMethod(console, type, this, (args) =>
+        (this as unknown as ConsolaInstance)[type as LogType].raw(...args),
+      );
     }
   }
 
@@ -244,11 +240,7 @@ export class Consola {
    */
   restoreConsole() {
     for (const type in this.options.types) {
-      // Restore if backup is available
-      if ((console as any)["__" + type]) {
-        (console as any)[type] = (console as any)["__" + type];
-        delete (console as any)["__" + type];
-      }
+      restoreWriteMethod(console, type, this);
     }
   }
 
@@ -265,15 +257,9 @@ export class Consola {
       return;
     }
 
-    // Backup original value
-    if (!(stream as any).__write) {
-      (stream as any).__write = stream.write;
-    }
-
-    // Override
-    (stream as any).write = (data: any) => {
-      (this as unknown as ConsolaInstance)[type].raw(String(data).trim());
-    };
+    wrapWriteMethod(stream, "write", this, (args) => {
+      (this as unknown as ConsolaInstance)[type].raw(String(args[0]).trim());
+    });
   }
 
   /**
@@ -289,29 +275,26 @@ export class Consola {
       return;
     }
 
-    if ((stream as any).__write) {
-      stream.write = (stream as any).__write;
-      delete (stream as any).__write;
-    }
+    restoreWriteMethod(stream, "write", this);
   }
 
   /**
-   * Pauses logging, queues incoming logs until resumed.
+   * Pauses logging for this instance, queues incoming logs until resumed.
    */
   pauseLogs() {
-    paused = true;
+    this._paused = true;
   }
 
   /**
-   * Resumes logging, processing any queued logs.
+   * Resumes logging for this instance, processing its queued logs.
    */
   resumeLogs() {
-    paused = false;
+    this._paused = false;
 
     // Process queue
-    const _queue = queue.splice(0);
-    for (const item of _queue) {
-      item[0]._logFn(item[1], item[2]);
+    const _queue = this._queue.splice(0);
+    for (const logObj of _queue) {
+      this._resolveLogObj(logObj);
     }
   }
 
@@ -342,25 +325,34 @@ export class Consola {
 
   _wrapLogFn(defaults: InputLogObject, isRaw?: boolean) {
     return (...args: any[]) => {
-      if (paused) {
-        queue.push([this, defaults, args, isRaw]);
-        return;
-      }
       return this._logFn(defaults, args, isRaw);
     };
   }
 
   _logFn(defaults: InputLogObject, args: any[], isRaw?: boolean) {
-    if (((defaults.level as number) || 0) > this.level) {
+    const logObj = this._createLogObj(defaults, args, isRaw);
+    if (!logObj) {
       return false;
     }
 
+    if (this._paused) {
+      this._queue.push(logObj);
+      return;
+    }
+
+    return this._resolveLogObj(logObj);
+  }
+
+  _createLogObj(
+    defaults: InputLogObject,
+    args: any[],
+    isRaw?: boolean,
+  ): LogObject | false {
     // Construct a new log object
     const logObj: Partial<LogObject> = {
       date: new Date(),
       args: [],
       ...defaults,
-      level: _normalizeLogLevel(defaults.level, this.options.types),
     };
 
     // Consume arguments
@@ -368,6 +360,16 @@ export class Consola {
       Object.assign(logObj, args[0]);
     } else {
       logObj.args = [...args];
+    }
+
+    // Resolve the final level once, after all defaults and log object
+    // properties have been merged, and use it for admission and reporting.
+    logObj.level = _normalizeLogLevel(
+      logObj.level ?? defaults.level,
+      this.options.types,
+    );
+    if ((logObj.level as number) > this.level) {
+      return false;
     }
 
     // Aliases
@@ -390,6 +392,10 @@ export class Consola {
     ) as LogType;
     logObj.tag = typeof logObj.tag === "string" ? logObj.tag : "";
 
+    return logObj as LogObject;
+  }
+
+  _resolveLogObj(logObj: LogObject) {
     // Resolve log
     /**
      * @param newLog false if the throttle expired and
@@ -422,11 +428,12 @@ export class Consola {
     this._lastLog.time = logObj.date;
     if (diffTime < this.options.throttle) {
       try {
-        const serializedLog = JSON.stringify([
-          logObj.type,
-          logObj.tag,
-          logObj.args,
-        ]);
+        const serializedLog =
+          logObj.args.length === 1 && typeof logObj.args[0] === "string"
+            ? `s${logObj.type.length}:${logObj.type}${logObj.tag.length}:${
+                logObj.tag
+              }${logObj.args[0].length}:${logObj.args[0]}`
+            : JSON.stringify([logObj.type, logObj.tag, logObj.args]);
         const isSameLog = this._lastLog.serialized === serializedLog;
         this._lastLog.serialized = serializedLog;
         if (isSameLog) {

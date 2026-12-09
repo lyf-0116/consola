@@ -31,3 +31,18 @@ export function isLogObj(arg: any) {
 
   return true;
 }
+
+/**
+ * Maps a numeric log level to the console channel used for reporting.
+ * @param {number} level - The log level to classify.
+ * @returns {"error" | "warn" | "log"} The console channel for the level.
+ */
+export function getLogLevelChannel(level: number): "error" | "warn" | "log" {
+  if (level < 1) {
+    return "error";
+  }
+  if (level < 2) {
+    return "warn";
+  }
+  return "log";
+}

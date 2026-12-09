@@ -38,6 +38,19 @@ const TYPE_ICONS: { [k in LogType]?: string } = {
 };
 
 function stringWidth(str: string) {
+  const plain = str.includes("\u001B") ? stripAnsi(str) : str;
+  let isPrintableAscii = true;
+  for (let i = 0; i < plain.length; i++) {
+    const code = plain.codePointAt(i)!;
+    if (code < 0x20 || code > 0x7e) {
+      isPrintableAscii = false;
+      break;
+    }
+  }
+  if (isPrintableAscii) {
+    return plain.length;
+  }
+
   // https://github.com/unjs/consola/issues/204
   const hasICU = typeof Intl === "object";
   if (!hasICU || !Intl.Segmenter) {
@@ -113,13 +126,17 @@ export class FancyReporter extends BasicReporter {
     let line;
     const left = this.filterAndJoin([type, characterFormat(message)]);
     const right = this.filterAndJoin(opts.columns ? [tag, coloredDate] : [tag]);
-    const space =
-      (opts.columns || 0) - stringWidth(left) - stringWidth(right) - 2;
+    const columns = opts.columns || 0;
 
-    line =
-      space > 0 && (opts.columns || 0) >= 80
-        ? left + " ".repeat(space) + right
-        : (right ? `${colors.gray(`[${right}]`)} ` : "") + left;
+    if (columns >= 80) {
+      const space = columns - stringWidth(left) - stringWidth(right) - 2;
+      line =
+        space > 0
+          ? left + " ".repeat(space) + right
+          : (right ? `${colors.gray(`[${right}]`)} ` : "") + left;
+    } else {
+      line = (right ? `${colors.gray(`[${right}]`)} ` : "") + left;
+    }
 
     line += characterFormat(
       additional.length > 0 ? "\n" + additional.join("\n") : "",
@@ -135,6 +152,9 @@ export class FancyReporter extends BasicReporter {
 }
 
 function characterFormat(str: string) {
+  if (!str.includes("`") && !str.includes("_")) {
+    return str;
+  }
   return (
     str
       // highlight backticks

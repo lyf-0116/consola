@@ -147,7 +147,7 @@ Benefit of this function is that things like `console.info` will be correctly re
 
 - Aliases: `pause`/`resume`
 
-**Globally** pause and resume logs.
+Pause and resume logs for the current Consola instance.
 
 Consola will enqueue all logs when paused and then sends them to the reported when resumed.
 

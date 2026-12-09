@@ -6,11 +6,15 @@ import type {
   ConsolaOptions,
 } from "../types";
 import { parseStack } from "../utils/error";
+import { getLogLevelChannel } from "../utils/log";
 import { writeStream } from "../utils/stream";
 
 const bracket = (x: string) => (x ? `[${x}]` : "");
 
 export class BasicReporter implements ConsolaReporter {
+  private _dateCacheTime?: number;
+  private _dateCacheValue?: string;
+
   formatStack(stack: string, message: string, opts: FormatOptions) {
     const indent = "  ".repeat((opts?.errorLevel || 0) + 1);
     return indent + parseStack(stack, message).join(`\n${indent}`);
@@ -30,6 +34,10 @@ export class BasicReporter implements ConsolaReporter {
   }
 
   formatArgs(args: any[], opts: FormatOptions) {
+    if (args.length === 1 && typeof args[0] === "string") {
+      return args[0];
+    }
+
     const _args = args.map((arg) => {
       if (arg && typeof arg.stack === "string") {
         return this.formatError(arg, opts);
@@ -43,7 +51,16 @@ export class BasicReporter implements ConsolaReporter {
   }
 
   formatDate(date: Date, opts: FormatOptions) {
-    return opts.date ? date.toLocaleTimeString() : "";
+    if (!opts.date) {
+      return "";
+    }
+    const time = date.getTime();
+    if (this._dateCacheTime === time) {
+      return this._dateCacheValue!;
+    }
+    this._dateCacheTime = time;
+    this._dateCacheValue = date.toLocaleTimeString();
+    return this._dateCacheValue;
   }
 
   filterAndJoin(arr: any[]) {
@@ -81,11 +98,12 @@ export class BasicReporter implements ConsolaReporter {
       ...ctx.options.formatOptions,
     });
 
+    const channel = getLogLevelChannel(logObj.level);
     return writeStream(
       line + "\n",
-      logObj.level < 2
-        ? ctx.options.stderr || process.stderr
-        : ctx.options.stdout || process.stdout,
+      channel === "log"
+        ? ctx.options.stdout || process.stdout
+        : ctx.options.stderr || process.stderr,
     );
   }
 }
